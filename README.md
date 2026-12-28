@@ -9,6 +9,8 @@
 ```
 git clone https://github.com/Roxy785/ShowInventoryGold/
 cd ShowInventoryGold
+git submodule init
+git submodule update
 cmake --preset vs2022
 cmake --build --preset vs2022
 ```
