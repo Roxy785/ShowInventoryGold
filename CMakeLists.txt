@@ -1,0 +1,221 @@
+cmake_minimum_required(VERSION 3.24)
+
+option(COPY_BSA "Copies any generated BSA to the MO2 directory (if specified)." ON)
+option(COPY_PEX "Copies any generated scripts to the MO2 directory (if specified). Applies after the BSA (if enabled)." ON)
+option(COPY_PSC "Copies any script sources to the MO2 directory (if specified). Applies after the BSA (if enabled)." ON)
+
+# -------- Project ----------
+project(
+	ShowInventoryGold
+	VERSION 1.0.1
+	LANGUAGES CXX
+)
+
+set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+
+get_filename_component(
+	Skyrim64Path
+	"[HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Bethesda Softworks\\Skyrim Special Edition;installed path]"
+	ABSOLUTE CACHE
+)
+
+list(APPEND CMAKE_IGNORE_PATH "${PROJECT_BINARY_DIR}")
+list(APPEND CMAKE_MODULE_PATH
+	"${PROJECT_SOURCE_DIR}/tools/SKSE-CMakeModules/Modules"
+)
+list(APPEND CMAKE_MODULE_PATH
+	"${PROJECT_SOURCE_DIR}/tools/Bethesda-CMakeModules/Modules"
+)
+
+set(SKSE_USE_XBYAK ON)
+find_path(CLIB_UTIL_INCLUDE_DIRS "ClibUtil/utils.hpp")
+
+add_compile_definitions(SKSE_SUPPORT_XBYAK)
+add_compile_definitions(SKYRIM_AE)
+add_compile_definitions(SKYRIM_SUPPORT_AE)
+
+set(SKSE_COMMONLIBSSE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/External/CommonLibSSE-NG")
+set(SKSE_NO_INSTALL ON)
+
+set(BUILD_TESTS OFF)
+set(ENABLE_SKYRIM_VR OFF)
+add_subdirectory("${SKSE_COMMONLIBSSE_PATH}" CommonLibSSE EXCLUDE_FROM_ALL)
+include("${SKSE_COMMONLIBSSE_PATH}/cmake/CommonLibSSE.cmake")
+
+add_commonlibsse_plugin(
+	${PROJECT_NAME}
+	SOURCES
+		src/main.cpp
+		README.md
+		vcpkg.json
+)
+target_precompile_headers(${PROJECT_NAME} PRIVATE src/PCH.h)
+
+find_package(jsoncpp CONFIG REQUIRED)
+
+target_link_libraries(
+		"${PROJECT_NAME}"
+		PRIVATE
+			JsonCpp::JsonCpp
+)
+
+set_target_properties(CommonLibSSE PROPERTIES
+	FOLDER External
+)
+
+target_include_directories(
+	${PROJECT_NAME}
+	PRIVATE
+		${CLIB_UTIL_INCLUDE_DIRS}
+)
+
+if (MSVC)
+	target_compile_options(
+		${PROJECT_NAME}
+		PRIVATE
+			/sdl                    # Enable Additional Security Checks
+			/utf-8                  # Set Source and Executable character sets to UTF-8
+			/Zi                     # Debug Information Format
+
+			/permissive-            # Standards conformance
+			/Zc:preprocessor        # Enable preprocessor conformance mode
+			/Zc:__cplusplus
+			
+			/wd4200                 # nonstandard extension used : zero-sized array in struct/union
+			/W4                     # More warnings 
+			/WX                     # Treat all warnings as errors
+			/external:anglebrackets # Ignore warnings for external resources.
+			/external:W0            # Same as above
+			
+			"$<$<CONFIG:DEBUG>:>"
+			"$<$<CONFIG:RELEASE>:/Zc:inline;/JMC-;/Ob3>"
+	)
+
+	target_link_options(
+		${PROJECT_NAME}
+		PRIVATE
+			"$<$<CONFIG:DEBUG>:/INCREMENTAL;/OPT:NOREF;/OPT:NOICF>"
+			"$<$<CONFIG:RELEASE>:/INCREMENTAL:NO;/OPT:REF;/OPT:ICF;/DEBUG:FULL>"
+	)
+endif ()
+
+set(DATA_DIR "${PROJECT_SOURCE_DIR}/data")
+
+include(components.cmake OPTIONAL)
+
+# ---- Post build ----
+if(DEFINED ENV{SKYRIM_MODS_FOLDER} AND IS_DIRECTORY "$ENV{SKYRIM_MODS_FOLDER}")
+	if (FULL_RELEASE)
+		set(OUTPUT_FOLDER "$ENV{SKYRIM_MODS_FOLDER}/${PROJECT_NAME} - Full Release")
+	else()
+		set(OUTPUT_FOLDER "$ENV{SKYRIM_MODS_FOLDER}/${PROJECT_NAME} - Test")
+	endif()
+endif()
+
+# ---- Compile Papyrus Scripts and Pack Into Archive ----
+include(Papyrus OPTIONAL)
+include(BSArchive OPTIONAL)
+
+if(
+	NOT SKIP_ARTIFACTS
+	AND Skyrim64Path
+	AND IS_DIRECTORY "${Skyrim64Path}/tools"
+	AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Data/Source/Scripts"
+)
+	file(GLOB ${PROJECT_NAME}_SOURCES
+		LIST_DIRECTORIES false
+		CONFIGURE_DEPENDS
+		"Data/Source/Scripts/*.psc"
+	)
+
+	Papyrus_Add(
+		"Papyrus"
+		GAME ${Skyrim64Path}
+		IMPORTS ${CMAKE_CURRENT_SOURCE_DIR}/Data/Source/Scripts
+		SOURCES ${${PROJECT_NAME}_SOURCES}
+		OPTIMIZE ANONYMIZE
+	)
+
+	BSArchive_Add(
+		"BSA"
+		OUTPUT "${PROJECT_NAME}.bsa"
+		FORMAT SSE
+		FILES ${Papyrus_OUTPUT}
+	)
+else()
+	message(STATUS "No scripts to compile found, won't compress into BSA.")
+endif()
+
+# ---- Automatically copy artifacts to MO2 ----
+if(DEFINED OUTPUT_FOLDER AND NOT SKIP_ARTIFACTS)
+    set(DLL_FOLDER "${OUTPUT_FOLDER}/SKSE/Plugins")
+
+    add_custom_command(
+        TARGET "${PROJECT_NAME}"
+        POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:${PROJECT_NAME}>" "${DLL_FOLDER}/$<TARGET_FILE_NAME:${PROJECT_NAME}>"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_PDB_FILE:${PROJECT_NAME}>" "${DLL_FOLDER}/$<TARGET_PDB_FILE_NAME:${PROJECT_NAME}>"
+
+		COMMAND "${CMAKE_COMMAND}"
+			-DSRC_DIR="${PROJECT_SOURCE_DIR}/Data"
+			-DDST_DIR="${OUTPUT_FOLDER}"
+			-DPROJECT_NAME="${PROJECT_NAME}"
+			-P "${PROJECT_SOURCE_DIR}/CMake/Scripts/CMake-Copy-Artifacts.cmake"
+    )
+
+    if(COPY_BSA)
+		add_custom_command(
+			TARGET "${PROJECT_NAME}"
+			POST_BUILD
+			COMMAND "${CMAKE_COMMAND}"
+				-DSRC_DIR="${PROJECT_SOURCE_DIR}/Data"
+				-DDST_DIR=${OUTPUT_FOLDER}
+				-DPROJECT_NAME=${PROJECT_NAME}
+				-DBINARY_DIR=${CMAKE_BINARY_DIR}
+				-P "${PROJECT_SOURCE_DIR}/CMake/Scripts/CMake-Copy-Archive.cmake"
+			VERBATIM
+		)
+	endif()
+
+    if(COPY_PEX)
+        add_custom_command(
+        TARGET "${PROJECT_NAME}"
+        POST_BUILD
+        COMMAND "${CMAKE_COMMAND}"
+            -DCOMPILED_SCRIPTS="${CMAKE_BINARY_DIR}/Scripts"
+            -DOUTPUT_FOLDER="${OUTPUT_FOLDER}"
+            -P "${PROJECT_SOURCE_DIR}/CMake/Scripts/CMake-Copy-Scripts.cmake"
+        VERBATIM
+		)
+    endif()
+
+	if(COPY_PSC)
+        add_custom_command(
+        TARGET "${PROJECT_NAME}"
+        POST_BUILD
+        COMMAND "${CMAKE_COMMAND}"
+            -DSOURCE_SCRIPTS="${PROJECT_SOURCE_DIR}/Data/Source/Scripts"
+            -DOUTPUT_FOLDER="${OUTPUT_FOLDER}"
+            -P "${PROJECT_SOURCE_DIR}/CMake/Scripts/CMake-Copy-Sources.cmake"
+        VERBATIM
+		)
+    endif()
+endif()
+
+# ---- Github Release Stuff ----
+install(
+	FILES
+		"$<TARGET_FILE:${PROJECT_NAME}>"
+		"$<TARGET_PDB_FILE:${PROJECT_NAME}>"
+		"${DATA_DIR}/SKSE/Plugins/${PROJECT_NAME}.ini"
+	DESTINATION "SKSE/Plugins"
+	COMPONENT components
+)
+
+install(
+  FILES 
+	"${DATA_DIR}/${PROJECT_NAME}.bsa"
+	"${DATA_DIR}/${PROJECT_NAME}.esp"
+  DESTINATION "."
+  COMPONENT components 
+)
