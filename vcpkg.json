@@ -1,6 +1,6 @@
 {
   "name": "show-inventory-gold",
-  "version-string": "1.0.1",
+  "version-string": "1.0.2",
   "license": "GPL-3.0-or-later",
   "dependencies": [
     "commonlib-shared",
@@ -8,7 +8,9 @@
     "jsoncpp",
     "xbyak",
     "directxmath",
-    "directxtk"
+    "directxtk",
+    "rapidcsv",
+    "spdlog"
   ],
   "builtin-baseline": "eae1680538b86f962455c27abca2aad0dc304a4d"
 }
