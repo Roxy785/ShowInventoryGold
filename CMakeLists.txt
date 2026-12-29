@@ -7,7 +7,7 @@ option(COPY_PSC "Copies any script sources to the MO2 directory (if specified). 
 # -------- Project ----------
 project(
 	ShowInventoryGold
-	VERSION 1.0.1
+	VERSION 1.0.2
 	LANGUAGES CXX
 )
 
@@ -42,10 +42,15 @@ set(ENABLE_SKYRIM_VR OFF)
 add_subdirectory("${SKSE_COMMONLIBSSE_PATH}" CommonLibSSE EXCLUDE_FROM_ALL)
 include("${SKSE_COMMONLIBSSE_PATH}/cmake/CommonLibSSE.cmake")
 
+file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
+	"${PROJECT_SOURCE_DIR}/src/*.cpp"
+	"${PROJECT_SOURCE_DIR}/src/*.h"
+)
+
 add_commonlibsse_plugin(
 	${PROJECT_NAME}
 	SOURCES
-		src/main.cpp
+		${SOURCES}
 		README.md
 		vcpkg.json
 )
